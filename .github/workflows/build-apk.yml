@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Analyze, Test & Build Release APK
@@ -40,9 +43,25 @@ jobs:
       - name: Build Android Release APK
         run: flutter build apk --release
 
+      - name: Rename Release APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk HoistCalc-Pro-v1.0.0.apk
+
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: HoistCalc-Pro-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: HoistCalc-Pro-v1.0.0.apk
           retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 HoistCalc-Pro-v1.0.0.apk --clobber
+          else
+            gh release create v1.0.0 HoistCalc-Pro-v1.0.0.apk \
+              --title "HoistCalc Pro v1.0.0" \
+              --notes "HoistCalc Pro - Offline industrial Android drawworks & traveling block engineering calculator. Download HoistCalc-Pro-v1.0.0.apk below to install on Android."
+          fi
