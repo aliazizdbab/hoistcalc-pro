@@ -5,6 +5,7 @@ import '../models/hoist_models.dart';
 import '../services/preset_storage.dart';
 import '../services/report_exporter.dart';
 import '../theme/app_theme.dart';
+import '../utils/number_parser.dart';
 import '../widgets/drum_cross_section.dart';
 import '../widgets/hero_summary_card.dart';
 import '../widgets/multi_layer_table.dart';
@@ -42,6 +43,10 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
   DiameterUnit _wireUnit = DiameterUnit.inch;
   late final TextEditingController _wireInputCtrl;
 
+  // Drum wraps / dead wraps controllers on main calculator tab
+  late final TextEditingController _calcWrapsCtrl;
+  late final TextEditingController _calcDeadWrapsCtrl;
+
   // Reeving mode state
   ReevingInputMode _reevingMode = ReevingInputMode.lines;
 
@@ -57,6 +62,12 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
     _wireInputCtrl = TextEditingController(
       text: _formatWireInputValue(),
     );
+    _calcWrapsCtrl = TextEditingController(
+      text: _config.wrapsPerLayer.toString(),
+    );
+    _calcDeadWrapsCtrl = TextEditingController(
+      text: _config.deadWraps.toString(),
+    );
     _loadPresets();
   }
 
@@ -70,6 +81,8 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
   void dispose() {
     _drumInputCtrl.dispose();
     _wireInputCtrl.dispose();
+    _calcWrapsCtrl.dispose();
+    _calcDeadWrapsCtrl.dispose();
     super.dispose();
   }
 
@@ -97,10 +110,12 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
   void _syncInputControllers() {
     _drumInputCtrl.text = _formatDrumInputValue();
     _wireInputCtrl.text = _formatWireInputValue();
+    _calcWrapsCtrl.text = _config.wrapsPerLayer.toString();
+    _calcDeadWrapsCtrl.text = _config.deadWraps.toString();
   }
 
   void _onDrumTextChanged(String raw) {
-    final parsed = double.tryParse(raw);
+    final parsed = NumberParser.parseDouble(raw);
     if (parsed == null || parsed <= 0) return;
 
     double newBareDiamIn;
@@ -119,7 +134,7 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
   }
 
   void _onWireTextChanged(String raw) {
-    final parsed = double.tryParse(raw);
+    final parsed = NumberParser.parseDouble(raw);
     if (parsed == null || parsed <= 0) return;
 
     final newWireIn = _wireUnit == DiameterUnit.inch
@@ -135,6 +150,26 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
     setState(() {
       _config = _config.copyWith(wireDiameterInches: inches);
       _wireInputCtrl.text = _formatWireInputValue();
+    });
+  }
+
+  void _updateWrapsPerLayer(int value, {bool syncCalcCtrl = true}) {
+    final safe = value.clamp(1, 200);
+    setState(() {
+      _config = _config.copyWith(wrapsPerLayer: safe);
+      if (syncCalcCtrl) {
+        _calcWrapsCtrl.text = safe.toString();
+      }
+    });
+  }
+
+  void _updateDeadWraps(int value, {bool syncCalcCtrl = true}) {
+    final safe = value.clamp(0, 500);
+    setState(() {
+      _config = _config.copyWith(deadWraps: safe);
+      if (syncCalcCtrl) {
+        _calcDeadWrapsCtrl.text = safe.toString();
+      }
     });
   }
 
@@ -315,14 +350,16 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
             2 => StandTravelSimulatorView(
                 result: result,
                 strings: s,
-                onWrapsPerLayerChanged: (v) => setState(
-                  () => _config = _config.copyWith(wrapsPerLayer: v),
+                onWrapsPerLayerChanged: (v) => _updateWrapsPerLayer(v),
+                onLebusAlternatingChanged: (v) => setState(
+                  () => _config = _config.copyWith(lebusAlternatingWraps: v),
                 ),
-                onDeadWrapsChanged: (v) => setState(
-                  () => _config = _config.copyWith(deadWraps: v),
-                ),
+                onDeadWrapsChanged: (v) => _updateDeadWraps(v),
                 onTargetTravelFeetChanged: (v) => setState(
                   () => _config = _config.copyWith(targetTravelFeet: v),
+                ),
+                onTargetRevolutionsChanged: (v) => setState(
+                  () => _config = _config.copyWith(targetRevolutions: v),
                 ),
               ),
             _ => PresetsManagerView(
@@ -372,6 +409,8 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
         const SizedBox(height: 14),
         _buildDrumGeometryCard(s),
         const SizedBox(height: 12),
+        _buildDrumWrapsCard(s),
+        const SizedBox(height: 12),
         _buildWireDiameterCard(s),
         const SizedBox(height: 12),
         _buildReevingCard(s),
@@ -411,7 +450,11 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.donut_large_rounded, color: AppColors.cyan, size: 20),
+                const Icon(
+                  Icons.donut_large_rounded,
+                  color: AppColors.cyan,
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -470,8 +513,14 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
                 if (isCirc)
                   SegmentedButton<CircumferenceUnit>(
                     segments: const [
-                      ButtonSegment(value: CircumferenceUnit.ft, label: Text('ft')),
-                      ButtonSegment(value: CircumferenceUnit.m, label: Text('m')),
+                      ButtonSegment(
+                        value: CircumferenceUnit.ft,
+                        label: Text('ft'),
+                      ),
+                      ButtonSegment(
+                        value: CircumferenceUnit.m,
+                        label: Text('m'),
+                      ),
                     ],
                     selected: {_circUnit},
                     onSelectionChanged: (set) {
@@ -484,8 +533,14 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
                 else
                   SegmentedButton<DiameterUnit>(
                     segments: const [
-                      ButtonSegment(value: DiameterUnit.inch, label: Text('in')),
-                      ButtonSegment(value: DiameterUnit.mm, label: Text('mm')),
+                      ButtonSegment(
+                        value: DiameterUnit.inch,
+                        label: Text('in'),
+                      ),
+                      ButtonSegment(
+                        value: DiameterUnit.mm,
+                        label: Text('mm'),
+                      ),
                     ],
                     selected: {_drumDiamUnit},
                     onSelectionChanged: (set) {
@@ -511,6 +566,197 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
                 style: AppTheme.monoReadout.copyWith(
                   fontSize: 12.5,
                   color: AppColors.cyan,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDrumWrapsCard(AppStrings s) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.wrap_text_rounded,
+                  color: AppColors.amber,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    s.drumCapacityTitle,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              s.wrapsOnLayer1,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: () =>
+                        _updateWrapsPerLayer(_config.wrapsPerLayer - 1),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                    child: const Icon(Icons.remove_rounded, color: AppColors.cyan),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _calcWrapsCtrl,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    style: AppTheme.monoReadout.copyWith(
+                      fontSize: 18,
+                      color: AppColors.amber,
+                    ),
+                    decoration: InputDecoration(
+                      suffixText: s.wrapsUnit,
+                    ),
+                    onChanged: (val) {
+                      final parsed = NumberParser.parseInt(val);
+                      if (parsed != null && parsed >= 1) {
+                        _updateWrapsPerLayer(parsed, syncCalcCtrl: false);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 48,
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: () =>
+                        _updateWrapsPerLayer(_config.wrapsPerLayer + 1),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                    child: const Icon(Icons.add_rounded, color: AppColors.cyan),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final w in [20, 24, 28, 32, 36, 38, 42])
+                  ChoiceChip(
+                    label: Text(
+                      '$w',
+                      style: AppTheme.monoReadout.copyWith(
+                        fontSize: 13,
+                        color: _config.wrapsPerLayer == w
+                            ? AppColors.amber
+                            : AppColors.textPrimary,
+                      ),
+                    ),
+                    selected: _config.wrapsPerLayer == w,
+                    onSelected: (_) => _updateWrapsPerLayer(w),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              s.deadWrapsLabel,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: () => _updateDeadWraps(_config.deadWraps - 1),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                    child: const Icon(Icons.remove_rounded, color: AppColors.cyan),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _calcDeadWrapsCtrl,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    style: AppTheme.monoReadout.copyWith(fontSize: 17),
+                    decoration: InputDecoration(
+                      suffixText: s.wrapsUnit,
+                    ),
+                    onChanged: (val) {
+                      final parsed = NumberParser.parseInt(val);
+                      if (parsed != null && parsed >= 0) {
+                        _updateDeadWraps(parsed, syncCalcCtrl: false);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 48,
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: () => _updateDeadWraps(_config.deadWraps + 1),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      backgroundColor: AppColors.surfaceElevated,
+                    ),
+                    child: const Icon(Icons.add_rounded, color: AppColors.cyan),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text(
+                '${s.estimatedDrumWidth}: ${_config.estimatedDrumWidthInches.toStringAsFixed(1)} in (${_config.estimatedDrumWidthMm.toStringAsFixed(0)} mm)',
+                style: AppTheme.monoReadout.copyWith(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -613,7 +859,11 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.linear_scale_rounded, color: AppColors.cyan, size: 20),
+                const Icon(
+                  Icons.linear_scale_rounded,
+                  color: AppColors.cyan,
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -675,7 +925,10 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
             const SizedBox(height: 8),
             Text(
               '${s.sheavesFormulaHint}  •  N = ${_config.linesStrung} (${_config.travelingBlockSheaves} sheaves)',
-              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
             ),
           ],
         ),
@@ -694,7 +947,11 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.grid_on_rounded, color: AppColors.cyan, size: 20),
+                const Icon(
+                  Icons.grid_on_rounded,
+                  color: AppColors.cyan,
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

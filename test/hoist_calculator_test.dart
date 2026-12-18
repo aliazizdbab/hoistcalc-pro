@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hoistcalc_pro/engine/hoist_calculator.dart';
 import 'package:hoistcalc_pro/models/hoist_models.dart';
+import 'package:hoistcalc_pro/utils/number_parser.dart';
 
 void main() {
   group('HoistCalculator - Exact Engineering Formulas', () {
@@ -93,30 +94,62 @@ void main() {
       expect(dInFromM, closeTo(dInFromFt, 1e-9));
     });
 
-    test('Stand Travel Simulator accurately spools across multiple layers', () {
-      final config = HoistConfig.defaultSample().copyWith(
-        wrapsPerLayer: 20,
+    test('Verifies 38 wraps on Layer 1 with both Uniform and Lebus Alternating modes', () {
+      final base = HoistConfig.defaultSample().copyWith(
+        wrapsPerLayer: 38,
         deadWraps: 10,
         targetTravelFeet: 93.0,
       );
 
-      final result = HoistCalculator.calculate(config);
-      final sim = result.standTravel;
+      final uniformRes = HoistCalculator.calculate(base);
+      expect(uniformRes.layers[0].wrapsCapacity, 38);
+      expect(uniformRes.layers[1].wrapsCapacity, 38);
+      expect(
+        uniformRes.layers[0].fullLayerRiseFeet,
+        closeTo(38 * uniformRes.layers[0].blockRiseFeetPerWrap, 1e-9),
+      );
+      // Layer 1 has 28 active wraps (38 - 10) -> ~23.50 ft
+      // Layer 2 has 38 wraps -> ~34.48 ft (cum ~57.98 ft)
+      // Layer 3 has 38 wraps -> ~37.06 ft (cum ~95.04 ft > 93 ft) -> ends on Layer 3!
+      expect(uniformRes.standTravel.startingLayer, 1);
+      expect(uniformRes.standTravel.endingLayer, 3);
+      expect(uniformRes.standTravel.segments[0].wrapsUsed, closeTo(28.0, 1e-9));
+      expect(uniformRes.standTravel.segments[1].wrapsUsed, closeTo(38.0, 1e-9));
 
-      // Starts on Layer 1 (10 dead wraps -> 10 wraps remaining on Layer 1)
-      expect(sim.startingLayer, 1);
-      // 10 wraps on Layer 1 gives ~8.393 ft
-      // 20 wraps on Layer 2 gives ~18.146 ft (cum ~26.538 ft)
-      // 20 wraps on Layer 3 gives ~19.506 ft (cum ~46.045 ft)
-      // 20 wraps on Layer 4 gives ~20.866 ft (cum ~66.911 ft)
-      // 20 wraps on Layer 5 gives ~22.227 ft (cum ~89.138 ft)
-      // Remaining ~3.862 ft on Layer 6
-      expect(sim.endingLayer, 6);
-      expect(sim.segments.length, 6);
-      expect(sim.totalFastLineFeet, closeTo(93.0 * 10.0, 1e-6));
+      final altRes = HoistCalculator.calculate(
+        base.copyWith(lebusAlternatingWraps: true),
+      );
+      expect(altRes.layers[0].wrapsCapacity, 38);
+      expect(altRes.layers[1].wrapsCapacity, 37);
+      expect(altRes.layers[2].wrapsCapacity, 38);
+      expect(altRes.standTravel.segments[1].wrapsUsed, closeTo(37.0, 1e-9));
+    });
 
-      final sumRise = sim.segments.fold<double>(0.0, (s, seg) => s + seg.blockRiseFeet);
-      expect(sumRise, closeTo(93.0, 1e-6));
+    test('Two-way simulator round-trip: Height -> Revolutions -> Height matches to 1e-9', () {
+      final config = HoistConfig.defaultSample().copyWith(
+        wrapsPerLayer: 38,
+        deadWraps: 12,
+        targetTravelFeet: 93.0,
+      );
+
+      final byHeight = HoistCalculator.simulateStandTravel(config);
+      final byRevs = HoistCalculator.simulateByRevolutions(
+        config.copyWith(targetRevolutions: byHeight.totalRevolutions),
+      );
+
+      expect(byRevs.achievedTravelFeet, closeTo(93.0, 1e-9));
+      expect(byRevs.endingLayer, byHeight.endingLayer);
+      expect(byRevs.endingWrapOnLayer, closeTo(byHeight.endingWrapOnLayer, 1e-9));
+      expect(byRevs.totalFastLineFeet, closeTo(byHeight.totalFastLineFeet, 1e-9));
+    });
+
+    test('NumberParser normalizes Arabic-Indic and Persian digits and decimal separators', () {
+      expect(NumberParser.parseInt('٣٨'), 38);
+      expect(NumberParser.parseInt('١٠'), 10);
+      expect(NumberParser.parseDouble('٩٣٫٥'), 93.5);
+      expect(NumberParser.parseDouble('٨,٠'), 8.0);
+      expect(NumberParser.parseInt('۳۸'), 38);
+      expect(NumberParser.parseDouble('1.5'), 1.5);
     });
   });
 }

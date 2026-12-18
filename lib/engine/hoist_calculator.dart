@@ -15,7 +15,8 @@ class HoistCalculator {
   static double feetToInches(double ft) => ft * inchesPerFoot;
   static double inchesToFeet(double inches) => inches / inchesPerFoot;
   static double metersToInches(double m) => (m / metersPerFoot) * inchesPerFoot;
-  static double inchesToMeters(double inches) => (inches / inchesPerFoot) * metersPerFoot;
+  static double inchesToMeters(double inches) =>
+      (inches / inchesPerFoot) * metersPerFoot;
   static double mmToInches(double mm) => mm / mmPerInch;
   static double inchesToMm(double inches) => inches * mmPerInch;
   static double feetToMeters(double ft) => ft * metersPerFoot;
@@ -71,7 +72,7 @@ class HoistCalculator {
     return DrumRatioStatus.critical;
   }
 
-  /// Compute a single layer's exact metrics.
+  /// Compute a single layer's exact metrics including full-layer travel capacity.
   static LayerCalculation calculateLayer({
     required HoistConfig config,
     required int layerNumber,
@@ -93,6 +94,10 @@ class HoistCalculator {
     final blockRiseInches = blockRiseFeet * inchesPerFoot;
     final blockRiseCm = blockRiseInches * cmPerInch;
 
+    final wrapsCap = config.wrapsCapacityForLayer(layerNumber);
+    final fullLayerRiseFeet = wrapsCap * blockRiseFeet;
+    final fullLayerRiseMeters = feetToMeters(fullLayerRiseFeet);
+
     final baseRise = layer1BlockRiseFeet ?? blockRiseFeet;
     final pctIncrease = baseRise > 0
         ? ((blockRiseFeet - baseRise) / baseRise) * 100.0
@@ -100,6 +105,7 @@ class HoistCalculator {
 
     return LayerCalculation(
       layerNumber: layerNumber,
+      wrapsCapacity: wrapsCap,
       pitchDiameterInches: dPitchIn,
       pitchDiameterMm: dPitchIn * mmPerInch,
       fastLineFeetPerWrap: fastLineFeet,
@@ -107,18 +113,34 @@ class HoistCalculator {
       blockRiseFeetPerWrap: blockRiseFeet,
       blockRiseInchesPerWrap: blockRiseInches,
       blockRiseCmPerWrap: blockRiseCm,
+      fullLayerRiseFeet: fullLayerRiseFeet,
+      fullLayerRiseMeters: fullLayerRiseMeters,
       percentIncreaseOverLayer1: layerNumber == 1 ? 0.0 : pctIncrease,
     );
   }
 
-  /// Simulate wrap-by-wrap spooling across drum layers for a target traveling block height.
-  static StandTravelResult simulateStandTravel(HoistConfig config) {
-    final wrapsPerLayer = math.max(1, config.wrapsPerLayer);
-    final deadWraps = math.max(0, config.deadWraps);
-    final targetFeet = math.max(0.0, config.targetTravelFeet);
+  /// Resolves the exact (startingLayer, usedWrapsOnStartLayer) given total initial wraps on drum.
+  static (int, int) _resolveStartPosition(HoistConfig config) {
+    var remainingInitialWraps = math.max(0, config.deadWraps);
+    var layer = 1;
+    const maxLayers = 50;
 
-    final startingLayer = (deadWraps ~/ wrapsPerLayer) + 1;
-    final initialUsedOnStartLayer = deadWraps % wrapsPerLayer;
+    while (layer < maxLayers) {
+      final cap = config.wrapsCapacityForLayer(layer);
+      if (remainingInitialWraps < cap) {
+        return (layer, remainingInitialWraps);
+      }
+      remainingInitialWraps -= cap;
+      layer++;
+    }
+    return (layer, 0);
+  }
+
+  /// Mode A: Simulate wrap-by-wrap spooling for a TARGET TRAVELING BLOCK HEIGHT.
+  static StandTravelResult simulateStandTravel(HoistConfig config) {
+    final targetFeet = math.max(0.0, config.targetTravelFeet);
+    final (startingLayer, initialUsedOnStartLayer) =
+        _resolveStartPosition(config);
 
     if (targetFeet <= 0 ||
         config.bareDrumDiameterInches <= 0 ||
@@ -127,11 +149,14 @@ class HoistCalculator {
       return StandTravelResult(
         totalRevolutions: 0,
         startingLayer: startingLayer,
+        startingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
         endingLayer: startingLayer,
+        endingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
         totalFastLineFeet: 0,
         totalFastLineMeters: 0,
-        targetTravelFeet: targetFeet,
-        targetTravelMeters: feetToMeters(targetFeet),
+        achievedTravelFeet: 0,
+        achievedTravelMeters: 0,
+        achievedTravelCm: 0,
         segments: const [],
       );
     }
@@ -140,9 +165,9 @@ class HoistCalculator {
     var currentLayer = startingLayer;
     var totalRevs = 0.0;
     var totalFastLineFt = 0.0;
+    var totalRiseFt = 0.0;
     final segments = <LayerTravelSegment>[];
 
-    // Safety cap at 50 layers to guarantee termination on extreme inputs.
     const maxLayers = 50;
     var iterations = 0;
 
@@ -151,10 +176,16 @@ class HoistCalculator {
         config: config,
         layerNumber: currentLayer,
       );
+      final layerCap = layerCalc.wrapsCapacity;
+      final startWrap =
+          currentLayer == startingLayer ? initialUsedOnStartLayer : 0;
+      final availableWraps = layerCap - startWrap;
 
-      final availableWraps = currentLayer == startingLayer
-          ? (wrapsPerLayer - initialUsedOnStartLayer)
-          : wrapsPerLayer;
+      if (availableWraps <= 0) {
+        currentLayer++;
+        iterations++;
+        continue;
+      }
 
       final maxLayerRiseFeet = availableWraps * layerCalc.blockRiseFeetPerWrap;
 
@@ -163,12 +194,18 @@ class HoistCalculator {
         final fastLineUsed = wrapsNeeded * layerCalc.fastLineFeetPerWrap;
         totalRevs += wrapsNeeded;
         totalFastLineFt += fastLineUsed;
+        totalRiseFt += remainingFeet;
         segments.add(
           LayerTravelSegment(
             layerNumber: currentLayer,
+            layerCapacity: layerCap,
+            startWrapOnLayer: startWrap.toDouble(),
+            endWrapOnLayer: startWrap + wrapsNeeded,
             wrapsUsed: wrapsNeeded,
             blockRiseFeet: remainingFeet,
+            blockRiseMeters: feetToMeters(remainingFeet),
             fastLineFeet: fastLineUsed,
+            fastLineMeters: feetToMeters(fastLineUsed),
           ),
         );
         remainingFeet = 0;
@@ -177,13 +214,19 @@ class HoistCalculator {
         final fastLineUsed = availableWraps * layerCalc.fastLineFeetPerWrap;
         totalRevs += availableWraps;
         totalFastLineFt += fastLineUsed;
+        totalRiseFt += maxLayerRiseFeet;
         remainingFeet -= maxLayerRiseFeet;
         segments.add(
           LayerTravelSegment(
             layerNumber: currentLayer,
+            layerCapacity: layerCap,
+            startWrapOnLayer: startWrap.toDouble(),
+            endWrapOnLayer: layerCap.toDouble(),
             wrapsUsed: availableWraps.toDouble(),
             blockRiseFeet: maxLayerRiseFeet,
+            blockRiseMeters: feetToMeters(maxLayerRiseFeet),
             fastLineFeet: fastLineUsed,
+            fastLineMeters: feetToMeters(fastLineUsed),
           ),
         );
         currentLayer++;
@@ -191,21 +234,127 @@ class HoistCalculator {
       }
     }
 
-    final endingLayer = segments.isEmpty ? startingLayer : segments.last.layerNumber;
+    final endingLayer =
+        segments.isEmpty ? startingLayer : segments.last.layerNumber;
+    final endingWrap = segments.isEmpty
+        ? initialUsedOnStartLayer.toDouble()
+        : segments.last.endWrapOnLayer;
 
     return StandTravelResult(
       totalRevolutions: totalRevs,
       startingLayer: startingLayer,
+      startingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
       endingLayer: endingLayer,
+      endingWrapOnLayer: endingWrap,
       totalFastLineFeet: totalFastLineFt,
       totalFastLineMeters: feetToMeters(totalFastLineFt),
-      targetTravelFeet: targetFeet,
-      targetTravelMeters: feetToMeters(targetFeet),
+      achievedTravelFeet: totalRiseFt,
+      achievedTravelMeters: feetToMeters(totalRiseFt),
+      achievedTravelCm: totalRiseFt * inchesPerFoot * cmPerInch,
       segments: segments,
     );
   }
 
-  /// Full calculation pass for Layers 1..layerCount (default 6) + D/d ratio + Stand Travel.
+  /// Mode B: Simulate wrap-by-wrap spooling for a TARGET NUMBER OF DRUM REVOLUTIONS.
+  static StandTravelResult simulateByRevolutions(HoistConfig config) {
+    final targetRevs = math.max(0.0, config.targetRevolutions);
+    final (startingLayer, initialUsedOnStartLayer) =
+        _resolveStartPosition(config);
+
+    if (targetRevs <= 0 ||
+        config.bareDrumDiameterInches <= 0 ||
+        config.wireDiameterInches <= 0 ||
+        config.linesStrung <= 0) {
+      return StandTravelResult(
+        totalRevolutions: 0,
+        startingLayer: startingLayer,
+        startingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
+        endingLayer: startingLayer,
+        endingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
+        totalFastLineFeet: 0,
+        totalFastLineMeters: 0,
+        achievedTravelFeet: 0,
+        achievedTravelMeters: 0,
+        achievedTravelCm: 0,
+        segments: const [],
+      );
+    }
+
+    var remainingRevs = targetRevs;
+    var currentLayer = startingLayer;
+    var totalFastLineFt = 0.0;
+    var totalRiseFt = 0.0;
+    final segments = <LayerTravelSegment>[];
+
+    const maxLayers = 50;
+    var iterations = 0;
+
+    while (remainingRevs > 1e-9 && iterations < maxLayers) {
+      final layerCalc = calculateLayer(
+        config: config,
+        layerNumber: currentLayer,
+      );
+      final layerCap = layerCalc.wrapsCapacity;
+      final startWrap =
+          currentLayer == startingLayer ? initialUsedOnStartLayer : 0;
+      final availableWraps = (layerCap - startWrap).toDouble();
+
+      if (availableWraps <= 0) {
+        currentLayer++;
+        iterations++;
+        continue;
+      }
+
+      final usedOnLayer = math.min(remainingRevs, availableWraps);
+      final riseFt = usedOnLayer * layerCalc.blockRiseFeetPerWrap;
+      final fastLineFt = usedOnLayer * layerCalc.fastLineFeetPerWrap;
+
+      totalRiseFt += riseFt;
+      totalFastLineFt += fastLineFt;
+      remainingRevs -= usedOnLayer;
+
+      segments.add(
+        LayerTravelSegment(
+          layerNumber: currentLayer,
+          layerCapacity: layerCap,
+          startWrapOnLayer: startWrap.toDouble(),
+          endWrapOnLayer: startWrap + usedOnLayer,
+          wrapsUsed: usedOnLayer,
+          blockRiseFeet: riseFt,
+          blockRiseMeters: feetToMeters(riseFt),
+          fastLineFeet: fastLineFt,
+          fastLineMeters: feetToMeters(fastLineFt),
+        ),
+      );
+
+      if (remainingRevs > 1e-9) {
+        currentLayer++;
+        iterations++;
+      }
+    }
+
+    final endingLayer =
+        segments.isEmpty ? startingLayer : segments.last.layerNumber;
+    final endingWrap = segments.isEmpty
+        ? initialUsedOnStartLayer.toDouble()
+        : segments.last.endWrapOnLayer;
+
+    return StandTravelResult(
+      totalRevolutions: targetRevs - remainingRevs,
+      startingLayer: startingLayer,
+      startingWrapOnLayer: initialUsedOnStartLayer.toDouble(),
+      endingLayer: endingLayer,
+      endingWrapOnLayer: endingWrap,
+      totalFastLineFeet: totalFastLineFt,
+      totalFastLineMeters: feetToMeters(totalFastLineFt),
+      achievedTravelFeet: totalRiseFt,
+      achievedTravelMeters: feetToMeters(totalRiseFt),
+      achievedTravelCm: totalRiseFt * inchesPerFoot * cmPerInch,
+      segments: segments,
+    );
+  }
+
+  /// Full calculation pass for Layers 1..layerCount (default 6) + D/d ratio + both Simulators.
   static HoistCalculationResult calculate(
     HoistConfig config, {
     int layerCount = 6,
@@ -213,11 +362,15 @@ class HoistCalculator {
     final safeBareDiam = math.max(0.0001, config.bareDrumDiameterInches);
     final safeWireDiam = math.max(0.0001, config.wireDiameterInches);
     final safeLines = math.max(1, config.linesStrung);
+    final safeWraps = math.max(1, config.wrapsPerLayer);
+    final safeDead = math.max(0, config.deadWraps);
 
     final sanitized = config.copyWith(
       bareDrumDiameterInches: safeBareDiam,
       wireDiameterInches: safeWireDiam,
       linesStrung: safeLines,
+      wrapsPerLayer: safeWraps,
+      deadWraps: safeDead,
     );
 
     final layer1 = calculateLayer(config: sanitized, layerNumber: 1);
@@ -236,6 +389,7 @@ class HoistCalculator {
     final ratio = safeBareDiam / safeWireDiam;
     final ratioStatus = evaluateRatioStatus(ratio);
     final standTravel = simulateStandTravel(sanitized);
+    final revolutionTravel = simulateByRevolutions(sanitized);
 
     return HoistCalculationResult(
       config: sanitized,
@@ -245,6 +399,7 @@ class HoistCalculator {
       idealMechanicalAdvantage: safeLines,
       speedRatio: safeLines,
       standTravel: standTravel,
+      revolutionTravel: revolutionTravel,
     );
   }
 }

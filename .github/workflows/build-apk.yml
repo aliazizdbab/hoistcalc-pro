@@ -44,13 +44,13 @@ jobs:
         run: flutter build apk --release
 
       - name: Rename Release APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk HoistCalc-Pro-v1.0.0.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk HoistCalc-Pro-v1.1.0.apk
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: HoistCalc-Pro-release-apk
-          path: HoistCalc-Pro-v1.0.0.apk
+          path: HoistCalc-Pro-v1.1.0.apk
           retention-days: 30
 
       - name: Publish GitHub Release with APK
@@ -58,10 +58,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 HoistCalc-Pro-v1.0.0.apk --clobber
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            gh release upload v1.1.0 HoistCalc-Pro-v1.1.0.apk --clobber
           else
-            gh release create v1.0.0 HoistCalc-Pro-v1.0.0.apk \
-              --title "HoistCalc Pro v1.0.0" \
-              --notes "HoistCalc Pro - Offline industrial Android drawworks & traveling block engineering calculator. Download HoistCalc-Pro-v1.0.0.apk below to install on Android."
+            gh release create v1.1.0 HoistCalc-Pro-v1.1.0.apk \
+              --title "HoistCalc Pro v1.1.0" \
+              --notes "HoistCalc Pro v1.1.0: Added Arabic numeral input support (٠-٩), prominent Wraps on Layer 1 & Dead Wraps controls in both Calculator and Simulator, Lebus alternating wraps option (W/W-1), two-way Stand Simulator (Height->Revs & Revs->Height), full-layer travel column, and step-by-step Formula Verification audit."
           fi
