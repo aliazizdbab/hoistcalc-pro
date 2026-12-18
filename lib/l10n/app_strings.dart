@@ -168,4 +168,23 @@ class AppStrings {
       isAr ? 'تم إنشاء ملف PDF الهندسي' : 'Engineering PDF generated';
   String get exportFailed => isAr ? 'تعذر التصدير' : 'Export failed';
   String get offlineBadge => isAr ? 'عمل دون إنترنت 100%' : '100% OFFLINE';
+
+  // Updates (GitHub Releases)
+  String get checkUpdates =>
+      isAr ? 'التحقق من التحديثات' : 'Check for Updates';
+  String get checkingUpdates =>
+      isAr ? 'جاري التحقق من GitHub...' : 'Checking GitHub Releases...';
+  String get updateAvailableTitle =>
+      isAr ? 'يتوفر إصدار جديد!' : 'New Update Available!';
+  String get currentVersionLabel => isAr ? 'الإصدار الحالي' : 'Current Version';
+  String get latestVersionLabel => isAr ? 'الإصدار الجديد' : 'Latest Version';
+  String get downloadUpdateApk =>
+      isAr ? 'تحميل وتثبيت التحديث (APK)' : 'Download Update (APK)';
+  String get later => isAr ? 'لاحقاً' : 'Later';
+  String get upToDateMessage => isAr
+      ? 'أنت تستخدم أحدث إصدار من التطبيق'
+      : 'You are on the latest version';
+  String get offlineUpdateMessage => isAr
+      ? 'تعذر التحقق من التحديثات — تأكد من الاتصال بالإنترنت'
+      : 'Could not check updates — verify internet connection';
 }

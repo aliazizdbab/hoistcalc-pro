@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hoistcalc_pro/engine/hoist_calculator.dart';
 import 'package:hoistcalc_pro/models/hoist_models.dart';
+import 'package:hoistcalc_pro/services/update_checker.dart';
 import 'package:hoistcalc_pro/utils/number_parser.dart';
 
 void main() {
@@ -150,6 +151,13 @@ void main() {
       expect(NumberParser.parseDouble('٨,٠'), 8.0);
       expect(NumberParser.parseInt('۳۸'), 38);
       expect(NumberParser.parseDouble('1.5'), 1.5);
+    });
+
+    test('UpdateChecker semantic version comparison works accurately', () {
+      expect(UpdateChecker.isNewerVersion('v1.2.0', '1.1.0'), isTrue);
+      expect(UpdateChecker.isNewerVersion('v2.0.0', '1.9.9'), isTrue);
+      expect(UpdateChecker.isNewerVersion('v1.2.0', '1.2.0'), isFalse);
+      expect(UpdateChecker.isNewerVersion('v1.1.0', '1.2.0'), isFalse);
     });
   });
 }

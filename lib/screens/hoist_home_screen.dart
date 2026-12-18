@@ -4,6 +4,7 @@ import '../l10n/app_strings.dart';
 import '../models/hoist_models.dart';
 import '../services/preset_storage.dart';
 import '../services/report_exporter.dart';
+import '../services/update_checker.dart';
 import '../theme/app_theme.dart';
 import '../utils/number_parser.dart';
 import '../widgets/drum_cross_section.dart';
@@ -53,6 +54,10 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
   // 2D diagram active layers
   int _diagramLayers = 4;
 
+  // Optional GitHub Releases update state
+  bool _checkingUpdate = false;
+  UpdateCheckResult? _availableUpdate;
+
   @override
   void initState() {
     super.initState();
@@ -69,6 +74,105 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
       text: _config.deadWraps.toString(),
     );
     _loadPresets();
+    _checkForUpdates(silent: true);
+  }
+
+  Future<void> _checkForUpdates({required bool silent}) async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+
+    final res = await UpdateChecker.checkForUpdate();
+    if (!mounted) return;
+
+    setState(() {
+      _checkingUpdate = false;
+      if (res.status == UpdateStatus.updateAvailable) {
+        _availableUpdate = res;
+      }
+    });
+
+    final s = AppStrings(widget.language);
+    if (res.status == UpdateStatus.updateAvailable) {
+      await _showUpdateDialog(res);
+    } else if (!silent) {
+      final msg = res.status == UpdateStatus.upToDate
+          ? '${s.upToDateMessage} (v${res.currentVersion})'
+          : s.offlineUpdateMessage;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _showUpdateDialog(UpdateCheckResult update) async {
+    final s = AppStrings(widget.language);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Row(
+          children: [
+            const Icon(Icons.system_update_rounded, color: AppColors.amber),
+            const SizedBox(width: 8),
+            Expanded(child: Text(s.updateAvailableTitle)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${s.currentVersionLabel}: v${update.currentVersion}',
+              style: AppTheme.monoReadout.copyWith(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${s.latestVersionLabel}: v${update.latestVersion}',
+              style: AppTheme.monoReadout.copyWith(
+                fontSize: 14,
+                color: AppColors.cyan,
+              ),
+            ),
+            if (update.releaseNotes != null &&
+                update.releaseNotes!.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  update.releaseNotes!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.later),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final url = update.downloadUrl ?? UpdateChecker.releasesWebUrl;
+              await UpdateChecker.openDownloadUrl(url);
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: Text(s.downloadUpdateApk),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadPresets() async {
@@ -311,6 +415,43 @@ class _HoistHomeScreenState extends State<HoistHomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            onPressed: _checkingUpdate
+                ? null
+                : () => _checkForUpdates(silent: false),
+            tooltip: s.checkUpdates,
+            icon: _checkingUpdate
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.amber,
+                    ),
+                  )
+                : Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(
+                        Icons.system_update_rounded,
+                        color: AppColors.amber,
+                      ),
+                      if (_availableUpdate != null)
+                        Positioned(
+                          right: -2,
+                          top: -2,
+                          child: Container(
+                            width: 9,
+                            height: 9,
+                            decoration: const BoxDecoration(
+                              color: AppColors.safeGreen,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
           IconButton(
             onPressed: () => _showExportSheet(result),
             icon: const Icon(Icons.ios_share_rounded, color: AppColors.cyan),
